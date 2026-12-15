@@ -93,3 +93,7 @@ brain.bkp/
 
 .pio/
 *.pio
+manutencao/
+brain/pareamento.json
+brain/pareamento.json.tmp
+parear_iphone.html
