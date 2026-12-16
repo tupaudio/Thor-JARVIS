@@ -340,6 +340,10 @@ class TelegramBotService:
                 f"🎩 *Comandos Rápidos do J.A.R.V.I.S.:*\n\n"
                 f"• `/status` — Telemetria do servidor, Ollama e impressora 3D\n"
                 f"• `/foto` — Captura em tempo real da bancada / câmera do dock\n"
+                f"• `/impressora` — Foto da câmera Pi com o status da impressão\n"
+                f"• `/parear` — Código de uso único para parear um aparelho com o HUD\n"
+                f"• `/obico` — Vigia de falhas do Obico e últimas impressões\n"
+                f"• `/pi` — Saúde do Raspberry da impressora\n"
                 f"• `/temp` ou `/temperatura` — Temperaturas da CPU e da impressora\n"
                 f"• `/pausar` — Alternar pausa/retomada da impressão na Ender 3\n"
                 f"• `/cancelar` — Cancelar impressão 3D (com confirmação segura)\n"
@@ -374,6 +378,11 @@ class TelegramBotService:
             self.enviar_mensagem(msg, chat_id=chat_id)
             return
 
+        if comando == "/parear":
+            import pareamento
+            self.enviar_mensagem(pareamento.mensagem(pareamento.gerar()), chat_id=chat_id)
+            return
+
         if comando == "/foto":
             from camera_manager import camera_manager
             jpg = camera_manager.obter_ultimo_jpeg_remoto(max_age_sec=30.0)
@@ -386,6 +395,23 @@ class TelegramBotService:
                 self.enviar_foto(jpg, chat_id=chat_id, legenda="📸 Captura instantânea da câmera do dock iPhone.")
             else:
                 self.enviar_mensagem("⚠️ Câmera do dock ou webcam não disponível no momento, senhor.", chat_id=chat_id)
+            return
+
+        if comando in ("/impressora", "/camera"):
+            from octoprint_service import octoprint_service
+            ok, retorno = octoprint_service.enviar_foto_impressora(chat_id=chat_id)
+            if not ok:
+                self.enviar_mensagem(f"⚠️ {retorno}\n\n🖨️ {octoprint_service.obter_status()}", chat_id=chat_id)
+            return
+
+        if comando == "/obico":
+            from obico_service import obico_service
+            self.enviar_mensagem(f"🛰️ {obico_service.obter_status()}", chat_id=chat_id)
+            return
+
+        if comando in ("/pi", "/raspberry"):
+            from octoprint_service import octoprint_service
+            self.enviar_mensagem(f"🍓 {octoprint_service.obter_status_raspberry()}", chat_id=chat_id)
             return
 
         if comando in ("/temp", "/temperatura"):

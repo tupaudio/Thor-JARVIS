@@ -66,8 +66,13 @@ class AIRouter:
     def carregar_configuracoes(self):
         self.ai_mode = os.getenv("AI_MODE", "hybrid").lower().strip()
         self.cloud_provider = os.getenv("CLOUD_AI_PROVIDER", "gemini").lower().strip()
-        self.local_model = os.getenv("LOCAL_AI_MODEL", "llama3.2").strip()
-        self.ollama_url = os.getenv("LOCAL_OLLAMA_URL", "http://localhost:11434").strip().rstrip("/")
+        self.local_model = os.getenv("LOCAL_AI_MODEL", "bonsai-2:9b").strip()
+        self.local_model_heavy = os.getenv("LOCAL_AI_MODEL_HEAVY", "bonsai-2:27b").strip()
+        self.ollama_url = os.getenv("LOCAL_OLLAMA_URL", "http://127.0.0.1:11435").strip().rstrip("/")
+        # llama.cpp (llama-server, API OpenAI): um servidor para respostas rápidas e outro para tarefas complexas
+        self.local_backend = os.getenv("LOCAL_AI_BACKEND", "ollama").lower().strip()
+        self.local_url_rapido = os.getenv("LOCAL_AI_URL", "").strip().rstrip("/") or self.ollama_url
+        self.local_url_pesado = os.getenv("LOCAL_AI_URL_HEAVY", "").strip().rstrip("/") or self.local_url_rapido
         self.openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
         self.anthropic_model = os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5").strip()
 
@@ -129,6 +134,11 @@ class AIRouter:
             ts, dado = self._cache_ollama
             if not force and dado is not None and agora - ts < (5.0 if dado["online"] else 3.0):
                 return dado
+        if self.local_backend == "llamacpp":
+            dado = self._status_llamacpp()
+            with self._lock:
+                self._cache_ollama = (agora, dado)
+            return dado
         try:
             r = self._http.get(f"{self.ollama_url}/api/tags", timeout=(0.5, 1.5))
             r.raise_for_status()
@@ -150,21 +160,76 @@ class AIRouter:
             self._cache_ollama = (agora, dado)
         return dado
 
+    # ---------------------------------------------------------------- llama.cpp (llama-server)
+    _RE_COMPLEXO = re.compile(r"\b(explique|explica|por que|porque|analis\w+|compar\w+|planej\w+|calcul\w+|resum\w+"
+                              r"|diferenca|como funciona|passo a passo|projet\w+|estrategi\w+)\b")
+
+    def _parece_complexo(self, texto: str) -> bool:
+        t = normalizar(texto)
+        return len(t) > 180 or bool(self._RE_COMPLEXO.search(t))
+
+    def _status_llamacpp(self) -> dict:
+        partes, modelos, online, vistos = [], [], False, set()
+        for papel, url in (("rápido", self.local_url_rapido), ("complexo", self.local_url_pesado)):
+            if url in vistos:
+                continue
+            vistos.add(url)
+            try:
+                pronto = self._http.get(f"{url}/health", timeout=(0.5, 1.5)).status_code == 200
+                lista = self._http.get(f"{url}/v1/models", timeout=(0.5, 2.0)).json().get("data") or [{}]
+                apelido = lista[0].get("id") or url
+            except Exception:
+                partes.append(f"{papel}: sem resposta em {url}")
+                continue
+            modelos.append(apelido)
+            partes.append(f"{papel}: {apelido}" + ("" if pronto else " (carregando)"))
+            online = online or pronto
+        resumo = ("online, " if online else "offline, ") + "; ".join(partes)
+        return {"online": online, "url": self.local_url_rapido, "modelos": modelos,
+                "carregados": modelos if online else [], "resumo": resumo, "msg": resumo}
+
+    def _executar_llamacpp(self, prompt: str, sistema: str, pesado=None) -> dict:
+        """Pergunta simples vai ao servidor rápido; complexa vai ao pesado, com o rápido como reserva."""
+        usar_pesado = self._parece_complexo(prompt) if pesado is None else bool(pesado)
+        tentativas = [(self.local_url_rapido, 220, 40)]
+        if usar_pesado and self.local_url_pesado != self.local_url_rapido:
+            tentativas.insert(0, (self.local_url_pesado, 420, 120))
+        erro = ""
+        for url, max_tokens, prazo in tentativas:
+            corpo = {"messages": [{"role": "system", "content": sistema}, {"role": "user", "content": prompt}],
+                     "max_tokens": max_tokens, "temperature": 0.3, "stream": False}
+            try:
+                t0 = time.monotonic()
+                r = self._http.post(f"{url}/v1/chat/completions", json=corpo, timeout=(1.0, prazo))
+                r.raise_for_status()
+                dados = r.json()
+                texto = (dados["choices"][0]["message"].get("content") or "").strip()
+                texto = re.sub(r"<think>.*?</think>", "", texto, flags=re.S).strip()
+                if texto:
+                    return {"sucesso": True, "resposta": texto, "modelo": dados.get("model") or url,
+                            "tempo": time.monotonic() - t0, "pesado": url == self.local_url_pesado}
+                erro = "resposta vazia"
+            except Exception as e:
+                erro = str(e)
+        return {"sucesso": False, "erro": erro}
+
     def testar_ollama_online(self) -> bool:
         return self.status_ollama()["online"]
 
-    def executar_local(self, prompt: str, system_prompt: str = "") -> dict:
+    def executar_local(self, prompt: str, system_prompt: str = "", pesado=None) -> dict:
         """Conversa livre no Ollama (usado só no modo local_only)."""
         if not self.testar_ollama_online():
             return {"sucesso": False, "erro": f"Ollama offline em {self.ollama_url}."}
         sistema = (
-            "Você é o J.A.R.V.I.S., assistente de bancada rodando em um servidor Debian GNU/Linux. "
+            f"Você é {self._nome_persona()}, assistente de bancada rodando em um servidor Debian GNU/Linux. "
             "Responda em português, de forma curta e objetiva. "
             "NUNCA invente informações sobre arquivos, discos, hardware ou o estado do sistema, e nunca "
             "mencione Windows ou unidades como C:. Se não souber, diga que precisa consultar o servidor."
         )
         if system_prompt:
             sistema += f"\n{system_prompt}"
+        if self.local_backend == "llamacpp":
+            return self._executar_llamacpp(prompt, sistema, pesado=pesado)
         payload = {
             "model": self.local_model, "prompt": prompt, "system": sistema, "stream": False,
             "keep_alive": os.getenv("OLLAMA_KEEP_ALIVE", "30m"),  # mantém o modelo na RAM: corta a latência de partida a frio
@@ -179,6 +244,14 @@ class AIRouter:
             return {"sucesso": False, "erro": f"Ollama HTTP {r.status_code}"}
         except Exception as e:
             return {"sucesso": False, "erro": str(e)}
+
+    @staticmethod
+    def _nome_persona() -> str:
+        try:
+            from persona_manager import persona_manager
+            return persona_manager.obter_persona().get("nome", "Tupã")
+        except Exception:
+            return "Tupã"
 
     # ------------------------------------------------------ nuvem via REST
     def _montar_mensagens(self, prompt: str) -> list:

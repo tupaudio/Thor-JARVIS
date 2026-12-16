@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tupã">
+<meta name="theme-color" content="#05080f">
+<title>T.U.P.Ã. · HUD</title>
+<link rel="stylesheet" href="/hud/hud.css?v=5.2">
+</head>
+<body>
+<div id="app">
+  <header class="barra">
+    <div class="marca">
+      <span class="conexao" id="conexao" title="Conexão com o servidor"></span>
+      <span class="sigla" id="sigla">T.U.P.Ã.</span>
+      <span class="titulo-persona" id="tituloPersona">Tecnologia Unificada de Processamento e Automação</span>
+    </div>
+    <div class="relogio" id="relogio">--:--</div>
+  </header>
+
+  <main class="area">
+    <section class="painel assistente">
+      <div class="reator-caixa">
+        <button class="reator" id="reator" aria-label="Falar">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="anel-externo" cx="60" cy="60" r="56"></circle>
+            <circle class="anel-giro" cx="60" cy="60" r="49"></circle>
+            <circle class="anel-medio" cx="60" cy="60" r="40"></circle>
+            <circle class="nucleo" cx="60" cy="60" r="30"></circle>
+          </svg>
+          <span class="reator-icone" id="reatorIcone">⚡</span>
+        </button>
+      </div>
+      <div class="estado-voz" id="estadoVoz">Toque no reator para falar</div>
+      <div class="resposta" id="resposta">—</div>
+      <div class="personas" id="personas"></div>
+    </section>
+
+    <section class="painel controles">
+      <button class="botao-impressora" id="botaoImpressora">
+        <span class="bi-icone">🖨️</span>
+        <span class="bi-texto">
+          <span class="bi-nome">Impressora 3D</span>
+          <span class="bi-estado" id="biEstado">consultando…</span>
+        </span>
+        <span class="bi-seta">›</span>
+        <span class="bi-barra"><span class="bi-preenchimento" id="biBarra"></span></span>
+      </button>
+      <nav class="abas">
+        <button class="aba ativa" data-aba="casa">Casa</button>
+        <button class="aba" data-aba="braco">Braço</button>
+        <span class="aviso-casa" id="avisoCasa"></span>
+      </nav>
+      <div class="conteudo">
+        <div class="grade" id="gradeCasa"></div>
+        <div class="grade grade-braco" id="gradeBraco" hidden></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="tela-impressora" id="telaImpressora" hidden>
+  <div class="ti-video">
+    <img id="tiVideo" alt="">
+    <span class="ti-tag">CÂMERA PI · AO VIVO</span>
+    <span class="ti-aviso-camera" id="tiAvisoCamera"></span>
+  </div>
+  <div class="ti-dados">
+    <div class="ti-topo">
+      <span class="ti-estado" id="tiEstado">--</span>
+      <span class="ti-hora" id="tiHora"></span>
+      <button class="ti-fechar" id="tiFechar">✕ Fechar</button>
+    </div>
+    <div class="ti-alerta" id="tiAlerta" hidden>⚠ O Obico detectou possível falha. Confira a imagem.</div>
+    <div class="ti-arquivo" id="tiArquivo">--</div>
+    <div class="ti-progresso">
+      <div class="ti-barra"><div class="ti-barra-preenchimento" id="tiBarra"></div></div>
+      <span class="ti-pct" id="tiPct">--%</span>
+    </div>
+    <div class="ti-grade">
+      <div class="ti-celula"><span class="ti-rotulo">CAMADA</span><span class="ti-valor" id="tiCamada">--</span></div>
+      <div class="ti-celula"><span class="ti-rotulo">RESTAM</span><span class="ti-valor" id="tiRestam">--</span></div>
+      <div class="ti-celula"><span class="ti-rotulo">TÉRMINO</span><span class="ti-valor" id="tiTermino">--</span></div>
+      <div class="ti-celula"><span class="ti-rotulo">BICO</span><span class="ti-valor" id="tiBico">--</span></div>
+      <div class="ti-celula"><span class="ti-rotulo">MESA</span><span class="ti-valor" id="tiMesa">--</span></div>
+      <div class="ti-celula"><span class="ti-rotulo">FILAMENTO</span><span class="ti-valor" id="tiFilamento">--</span></div>
+    </div>
+    <div class="ti-chips">
+      <span class="ti-chip" id="chipObico">OBICO --</span>
+      <span class="ti-chip" id="chipPi">RASPBERRY --</span>
+      <span class="ti-chip" id="chipVentilador">VENTILADOR --</span>
+      <span class="ti-chip" id="chipPlaca" hidden></span>
+    </div>
+    <button class="segurar" id="botaoPausa" disabled>
+      <span class="segurar-fundo"></span>
+      <span class="segurar-texto" id="pausaTexto">Sem impressão ativa</span>
+    </button>
+  </div>
+</div>
+
+<div class="folha" id="folhaBrilho" hidden>
+  <div class="folha-caixa">
+    <div class="folha-topo"><span id="brilhoTitulo">Luz</span><span class="folha-valor" id="brilhoValor">--%</span></div>
+    <input type="range" id="brilhoControle" min="1" max="100" step="1" value="60">
+    <div class="folha-atalhos">
+      <button data-brilho="10">10%</button>
+      <button data-brilho="30">30%</button>
+      <button data-brilho="60">60%</button>
+      <button data-brilho="100">100%</button>
+    </div>
+    <div class="folha-acoes">
+      <button id="brilhoDesligar">Desligar</button>
+      <button id="brilhoFechar">Fechar</button>
+      <button class="principal" id="brilhoAplicar">Aplicar</button>
+    </div>
+  </div>
+</div>
+
+<div class="desbloqueio" id="desbloqueio">
+  <div class="db-caixa">
+    <div class="db-icone">⚡</div>
+    <div class="db-titulo">Toque para iniciar</div>
+    <div class="db-texto">Ativa o som, a câmera do dock e mantém a tela acesa.</div>
+  </div>
+</div>
+
+<div class="aviso" id="aviso"></div>
+<video id="cameraDock" class="invisivel" playsinline muted autoplay></video>
+<canvas id="canvasDock" class="invisivel"></canvas>
+<script src="/hud/hud.js?v=5.2"></script>
+</body>
+</html>

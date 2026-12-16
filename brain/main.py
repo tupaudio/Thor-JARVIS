@@ -108,7 +108,13 @@ def main():
     octoprint_service.iniciar_monitoramento_telegram()
 
     hardware.atualizar_tela(titulo="JARVIS ONLINE", subtitulo="Aguardando comandos...", icone="⚡")
-    voice_engine.speak("Sistemas online e operantes, senhor. Como posso auxiliá-lo?")
+    # Reinício de manutenção: com o arquivo .reinicio_silencioso presente, sobe sem falar (e apaga o arquivo).
+    marca_silencio = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".reinicio_silencioso")
+    if os.path.exists(marca_silencio):
+        os.remove(marca_silencio)
+        print("🔇 [TUPÃ] Reinício de manutenção: saudação em silêncio.")
+    else:
+        voice_engine.speak("Sistemas online e operantes, senhor. Como posso auxiliá-lo?")
 
     # Notifica systemd que a inicialização foi concluída com sucesso e inicia batimentos watchdog
     sd_notify("READY=1")

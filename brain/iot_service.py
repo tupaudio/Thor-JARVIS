@@ -206,6 +206,21 @@ class IoTService:
             valor: Porcentagem de brilho (0 a 100) ou nome da cor (ex: 'azul', 'vermelho', 'ambar').
         """
         acao_limpa = acao.lower().strip()
+        # Aparelhos cadastrados no Home Assistant (casa_dispositivos.json) têm estado e comando reais.
+        try:
+            from casa_service import casa_service
+            if casa_service.ativo():
+                if acao_limpa in ["consultar", "status", "listar"]:
+                    texto_casa = casa_service.listar_texto(dispositivo)
+                else:
+                    texto_casa = casa_service.controlar_texto(dispositivo, acao_limpa, valor)
+                if texto_casa:
+                    return texto_casa
+                if "dock" not in str(dispositivo).lower() and "carregador" not in str(dispositivo).lower():
+                    # O cadastro antigo é simulado: responder por ele daria estados falsos.
+                    return f"Não encontrei '{dispositivo}' na casa. Aparelhos disponíveis: {casa_service.nomes_disponiveis()}."
+        except Exception as e:
+            print(f"⚠️ [CASA] Home Assistant indisponível; usando o cadastro antigo: {e}")
         
         if acao_limpa in ["consultar", "status", "listar"]:
             return self.listar_status(dispositivo=dispositivo)
@@ -270,6 +285,16 @@ class IoTService:
 
     def listar_status(self, dispositivo: str = "") -> str:
         """Retorna o status atual dos dispositivos IoT."""
+        try:
+            from casa_service import casa_service
+            if casa_service.ativo():
+                texto_casa = casa_service.listar_texto(dispositivo)
+                if texto_casa:
+                    return texto_casa
+                if "dock" not in str(dispositivo).lower() and "carregador" not in str(dispositivo).lower():
+                    return f"Não encontrei '{dispositivo}' na casa. Aparelhos disponíveis: {casa_service.nomes_disponiveis()}."
+        except Exception as e:
+            print(f"⚠️ [CASA] Home Assistant indisponível; usando o cadastro antigo: {e}")
         alvos = self._identificar_alvos(dispositivo) if dispositivo else list(self.dispositivos.keys())
         if not alvos:
             return "Nenhum dispositivo cadastrado na central de Casa Inteligente, senhor."

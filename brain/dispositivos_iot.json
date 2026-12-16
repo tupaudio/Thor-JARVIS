@@ -18,7 +18,7 @@
     "tipo": "lampada",
     "comodo": "quarto",
     "protocolo": "simulado",
-    "status": "desligado",
+    "status": "ligado",
     "brilho": 100,
     "cor": "branco quente",
     "ip": "",

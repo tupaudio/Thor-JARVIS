@@ -135,6 +135,20 @@ def _igual(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8", "ignore"), b.encode("utf-8", "ignore"))
 
 
+def _eh_loopback(ip: str) -> bool:
+    """Só o próprio servidor dispensa login (HUD 5.0, item 1 da auditoria)."""
+    if ip in ("127.0.0.1", "::1", "localhost"):
+        return True
+    try:
+        import ipaddress
+        endereco = ipaddress.ip_address(ip)
+        if getattr(endereco, "ipv4_mapped", None):
+            endereco = endereco.ipv4_mapped
+        return endereco.is_loopback
+    except ValueError:
+        return False
+
+
 def _eh_ip_privado_ou_local(ip: str) -> bool:
     """Retorna True se o IP for loopback, rede local privada (RFC 1918) ou CGNAT/Tailscale (100.64.0.0/10)."""
     if not ip or ip in ("127.0.0.1", "::1", "localhost"):
@@ -936,6 +950,92 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
     font-weight: 700;
     box-shadow: 0 0 8px var(--theme-glow);
   }
+
+  /* HUD DA IMPRESSORA 3D: tela cheia, abre pelo botão "Impressora 3D" (somente leitura) */
+  .printer-hud {
+    display: none;
+    position: fixed;
+    top: 0; right: 0; bottom: 0; left: 0;
+    z-index: 60;
+    padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    background-color: var(--bg-base);
+    background-image: radial-gradient(circle at 25% 50%, var(--theme-dim) 0%, transparent 65%);
+    grid-template-columns: 1.1fr 1fr;
+    gap: 12px;
+  }
+  .printer-hud.open { display: grid; }
+  .ph-cam {
+    position: relative;
+    background: #000;
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    overflow: hidden;
+    min-height: 0;
+    min-width: 0;
+  }
+  .ph-cam img { width: 100%; height: 100%; object-fit: contain; display: block; visibility: hidden; }
+  .ph-cam-tag {
+    position: absolute; top: 8px; left: 10px;
+    font-size: 0.6rem; font-weight: 800; letter-spacing: 1.4px;
+    color: var(--theme);
+    background: rgba(3, 7, 18, 0.72);
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 3px 7px;
+  }
+  .ph-cam-msg {
+    position: absolute; left: 8px; right: 8px; bottom: 10px;
+    text-align: center;
+    font-size: 0.64rem; font-weight: 800; letter-spacing: 1.2px;
+    color: var(--warn);
+    text-shadow: 0 0 8px #000, 0 0 2px #000;
+  }
+  .ph-data {
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  .ph-top { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .ph-state { font-size: 0.8rem; font-weight: 800; letter-spacing: 1.6px; color: var(--theme); white-space: nowrap; }
+  .ph-state.on { color: var(--ok); text-shadow: 0 0 10px var(--ok-glow); }
+  .ph-state.bad { color: var(--warn); }
+  .ph-clock { flex: 1; text-align: right; font-size: 0.62rem; color: #7fa6b8; font-variant-numeric: tabular-nums; }
+  .ph-file { font-size: 0.7rem; color: #b8d8e6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
+  .ph-progress { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .ph-bar { flex: 1; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--theme-dim); overflow: hidden; }
+  .ph-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--theme), var(--ok)); box-shadow: 0 0 10px var(--ok-glow); transition: width 0.6s ease; }
+  .ph-pct { font-size: 1.3rem; font-weight: 800; min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }
+  .ph-grid { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 7px; flex: 1; min-height: 0; }
+  .ph-cell {
+    background: rgba(0, 240, 255, 0.05);
+    border: 1px solid var(--theme-dim);
+    border-radius: 10px;
+    padding: 5px 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ph-label { font-size: 0.54rem; font-weight: 800; letter-spacing: 1.2px; color: var(--theme); opacity: 0.85; }
+  .ph-value { font-size: 0.9rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .ph-chips { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+  .ph-chip { font-size: 0.56rem; font-weight: 800; letter-spacing: 0.9px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--panel-border); color: #b8d8e6; white-space: nowrap; }
+  .ph-chip.ok { color: var(--ok); border-color: var(--ok-glow); }
+  .ph-chip.warn { color: var(--warn); border-color: rgba(255, 170, 0, 0.5); }
+  .ph-chip.bad { color: #ff5470; border-color: rgba(255, 84, 112, 0.6); }
+  @media (max-width: 580px) {
+    .printer-hud { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -944,13 +1044,13 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
   <header class="hud-header">
     <div class="hud-brand">
       <span class="brand-radar"></span>
-      <span class="brand-name">STARK HUD <span class="brand-sub">// OS 4.2</span></span>
+      <span class="brand-name">STARK HUD <span class="brand-sub">OS 4.3</span></span>
     </div>
     <div class="hud-telemetry">
-      <button class="status-pill" id="wakeLockPill" onclick="solicitarWakeLock()" title="Manter tela do iPhone 11 sempre ativa no Dock">☀️ WAKE</button>
+      <button class="status-pill" id="wakeLockPill" onclick="solicitarWakeLock()" title="Manter tela do iPhone 11 sempre ativa no Dock">💤 WAKE</button>
       <button class="status-pill" id="batteryPill" title="Monitoramento e Proteção Inteligente da Bateria">🔋 --%</button>
-      <button class="icon-btn" id="btnCamToggle" onclick="alternarCamera3D()" title="Ativar/Desativar Webcam Impressora 3D">📷 Cam 3D</button>
-      <button class="icon-btn" id="btnAudioUnlock" onclick="ativarAudio()">🔊 Som</button>
+      <button class="icon-btn" id="btnCamToggle" onclick="alternarCamera3D()" title="Ativar/Desativar Webcam Impressora 3D">📷 CAM OFF</button>
+      <button class="icon-btn" id="btnAudioUnlock" onclick="ativarAudioManual()" title="Desbloquear Áudio do iPhone">🔇 SOM OFF</button>
     </div>
   </header>
 
@@ -967,12 +1067,12 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
         </div>
 
         <div class="btn-stack" id="iotStack">
-          <button class="ctrl-btn" id="btn_tomada_impressora" onclick="alternarIoT('tomada_impressora')">
+          <button class="ctrl-btn" id="btn_impressora" onclick="abrirPainelImpressora()">
             <div class="ctrl-left">
               <div class="ctrl-icon">🖨️</div>
               <div class="ctrl-info">
                 <div class="ctrl-name">Impressora 3D</div>
-                <div class="ctrl-state" id="st_tomada_impressora">DESLIGADO</div>
+                <div class="ctrl-state" id="st_impressora">ABRIR PAINEL</div>
               </div>
             </div>
             <div class="status-led"></div>
@@ -1108,7 +1208,7 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
         <div class="persona-name" id="personaName">J.A.R.V.I.S.</div>
         
         <div class="dialogue-console">
-          <div class="dialogue-tag" id="dialogueTag">// COMANDO_DE_VOZ: PRONTO</div>
+          <div class="dialogue-tag" id="dialogueTag">COMANDO DE VOZ: PRONTO</div>
           <div class="dialogue-text" id="personaSubtitle">Toque no Reator Arc para falar</div>
         </div>
 
@@ -1125,6 +1225,41 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
 
     </div>
 
+  </div>
+
+  <!-- HUD DA IMPRESSORA 3D: abre pelo botão "Impressora 3D" (câmera Pi + Klipper + Obico), somente leitura -->
+  <div class="printer-hud" id="printerHud">
+    <div class="ph-cam">
+      <img id="phCamImg" alt="">
+      <div class="ph-cam-tag">📷 CÂMERA PI</div>
+      <div class="ph-cam-msg" id="phCamMsg">CARREGANDO CÂMERA...</div>
+    </div>
+    <div class="ph-data">
+      <div class="ph-top">
+        <span class="ph-state" id="phState">🖨️ --</span>
+        <span class="ph-clock" id="phClock"></span>
+        <button class="status-pill" onclick="fecharPainelImpressora()">✕ FECHAR</button>
+      </div>
+      <div class="ph-file" id="phFile">--</div>
+      <div class="ph-progress">
+        <div class="ph-bar"><div class="ph-bar-fill" id="phBar"></div></div>
+        <span class="ph-pct" id="phPct">--%</span>
+      </div>
+      <div class="ph-grid">
+        <div class="ph-cell"><span class="ph-label">CAMADA</span><span class="ph-value" id="phLayer">--</span></div>
+        <div class="ph-cell"><span class="ph-label">RESTAM</span><span class="ph-value" id="phLeft">--</span></div>
+        <div class="ph-cell"><span class="ph-label">TÉRMINO</span><span class="ph-value" id="phEnd">--</span></div>
+        <div class="ph-cell"><span class="ph-label">BICO</span><span class="ph-value" id="phNozzle">--</span></div>
+        <div class="ph-cell"><span class="ph-label">MESA</span><span class="ph-value" id="phBed">--</span></div>
+        <div class="ph-cell"><span class="ph-label">FILAMENTO</span><span class="ph-value" id="phFilament">--</span></div>
+      </div>
+      <div class="ph-chips">
+        <span class="ph-chip" id="phObico">OBICO --</span>
+        <span class="ph-chip" id="phPi">RASPBERRY --</span>
+        <span class="ph-chip" id="phFan">VENTILADOR --</span>
+        <span class="ph-chip" id="phSensor" style="display:none"></span>
+      </div>
+    </div>
   </div>
 
   <!-- Elementos invisíveis para streaming silencioso da câmera 3D caso ativada -->
@@ -1442,28 +1577,48 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
     if (chip) chip.classList.add('active');
   }
 
-  function ativarAudio() {
-    audioLiberado = true;
-    const btn = document.getElementById('btnAudioUnlock');
-    if (btn) {
-      btn.classList.add('active');
-      btn.innerText = "🔊 ON";
-    }
-    // Cria ou inicializa contexto de áudio web (padrão oficial aceito pelo iOS)
+  async function ativarAudio() {
+    let ok = false;
+    // 1. Cria ou inicializa contexto de áudio web (padrão oficial aceito pelo iOS)
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
         if (!window._audioCtx) window._audioCtx = new AC();
-        if (window._audioCtx.state === 'suspended') window._audioCtx.resume();
+        if (window._audioCtx.state === 'suspended') {
+          await window._audioCtx.resume();
+        }
+        if (window._audioCtx.state === 'running') ok = true;
       }
     } catch (e) {}
 
-    // Desbloqueia o elemento de áudio html5
+    // 2. Desbloqueia o elemento de áudio html5
     try {
       audioPlayer.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-      audioPlayer.play().catch(() => {});
+      await audioPlayer.play();
+      ok = true;
     } catch (e) {}
-    setTimeout(() => { tocando = false; tocarProximo(); carregarEstado(); }, 300);
+
+    const btn = document.getElementById('btnAudioUnlock');
+    if (ok) {
+      audioLiberado = true;
+      if (btn) {
+        btn.classList.add('active');
+        btn.innerText = "🔊 SOM ON";
+      }
+      setTimeout(() => { tocando = false; tocarProximo(); carregarEstado(); }, 200);
+    } else {
+      audioLiberado = false;
+      if (btn) {
+        btn.classList.remove('active');
+        btn.innerText = "🔇 SOM OFF";
+      }
+    }
+    return ok;
+  }
+
+  async function ativarAudioManual() {
+    vibrar(25);
+    await ativarAudio();
   }
 
   async function carregarEstado() {
@@ -1498,9 +1653,9 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
         subEl.innerText = data.hud.last_response || (data.persona && data.persona.titulo) || 'Pronto';
         if (tagEl) {
           if (data.persona && data.persona.id === 'R2D2') {
-            tagEl.innerText = '// TRANSMISSÃO_ASTROMECH';
+            tagEl.innerText = 'TRANSMISSÃO ASTROMECH';
           } else {
-            tagEl.innerText = '// RESPOSTA_DO_NÚCLEO';
+            tagEl.innerText = 'RESPOSTA DO SISTEMA';
           }
         }
       }
@@ -1516,7 +1671,7 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
 
       // Atualiza os botões IoT
       const iot = data.iot || {};
-      ['tomada_impressora', 'dimmer_quarto', 'luz_estudo', 'tomada_dock'].forEach(chave => {
+      ['dimmer_quarto', 'luz_estudo', 'tomada_dock'].forEach(chave => {
         const d = iot[chave];
         const btn = document.getElementById('btn_' + chave);
         const st = document.getElementById('st_' + chave);
@@ -1693,14 +1848,16 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
 
   // Webcam em segundo plano (para a Impressora 3D continuar alimentando o JARVIS sem poluir a tela!)
   async function ligarCamera3D() {
-    if (camStream) return;
+    if (camStream && camStream.active) return true;
     const btn = document.getElementById('btnCamToggle');
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
-      document.getElementById('hiddenVideo').srcObject = camStream;
+      camStream = stream;
+      const vid = document.getElementById('hiddenVideo');
+      if (vid) vid.srcObject = camStream;
       if (btn) {
         btn.classList.add('active');
         btn.innerText = '📷 3D ON';
@@ -1708,21 +1865,29 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
       if (!camTimer) {
         camTimer = setInterval(enviarFrameSilencioso, 450);
       }
+      console.log('✅ [HUD] Câmera 3D conectada e transmitindo!');
+      return true;
     } catch (err) {
-      console.warn("Câmera 3D aguardando permissão ou toque na tela:", err);
+      console.warn("⚠️ [HUD] Câmera 3D aguardando permissão ou toque na tela:", err);
+      camStream = null;
+      if (btn) {
+        btn.classList.remove('active');
+        btn.innerText = '📷 CAM OFF';
+      }
+      return false;
     }
   }
 
   async function alternarCamera3D() {
     vibrar(25);
     const btn = document.getElementById('btnCamToggle');
-    if (camStream) {
+    if (camStream && camStream.active) {
       if (camTimer) { clearInterval(camTimer); camTimer = null; }
       camStream.getTracks().forEach(t => t.stop());
       camStream = null;
       if (btn) {
         btn.classList.remove('active');
-        btn.innerText = '📷 Cam 3D';
+        btn.innerText = '📷 CAM OFF';
       }
       return;
     }
@@ -1730,7 +1895,7 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
   }
 
   function enviarFrameSilencioso() {
-    if (!camStream || enviandoFrame) return;
+    if (!camStream || !camStream.active || enviandoFrame) return;
     const video = document.getElementById('hiddenVideo');
     if (video.readyState < 2) return;
     enviandoFrame = true;
@@ -1753,6 +1918,136 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
     }, 'image/jpeg', 0.68);
   }
 
+  // ---- HUD DA IMPRESSORA 3D (câmera Pi + Klipper + Obico), somente leitura ----
+  let phAberto = false;
+  let phTimerDados = null;
+  let phTimerCam = null;
+  let phCamCarregando = false;
+
+  function phVazio(v) { return v === null || v === undefined; }
+  function phNum(v) { return phVazio(v) ? '--' : String(v).replace('.', ','); }
+  function phTexto(id, txt) { const el = document.getElementById(id); if (el) el.innerText = txt; }
+  function phChip(id, txt, classe) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerText = txt;
+    el.className = 'ph-chip' + (classe ? ' ' + classe : '');
+    el.style.display = '';
+  }
+  function phTemp(par) {
+    if (!par || phVazio(par[0])) return '--';
+    const alvo = (!phVazio(par[1]) && par[1] > 0) ? ' / ' + Math.round(par[1]) + '°' : '';
+    return Math.round(par[0]) + '°' + alvo;
+  }
+  function phDuracao(s) {
+    const min = Math.floor(s / 60);
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return h ? h + 'h ' + String(m).padStart(2, '0') + 'min' : m + ' min';
+  }
+
+  function aplicarImpressora(p) {
+    const btn = document.getElementById('btn_impressora');
+    const st = document.getElementById('st_impressora');
+    if (btn && st) {
+      btn.classList.toggle('on', !!p.imprimindo);
+      st.innerText = p.rotulo || 'ABRIR PAINEL';
+    }
+    if (!phAberto) return;
+
+    const estado = document.getElementById('phState');
+    estado.innerText = '🖨️ ' + (p.estado || '--');
+    estado.className = 'ph-state' + (p.imprimindo ? ' on' : (p.online ? '' : ' bad'));
+    phTexto('phClock', p.hora || '');
+    phTexto('phFile', p.arquivo || (p.online ? 'Nenhum arquivo em impressão' : 'Impressora sem resposta'));
+    const pct = phVazio(p.progresso) ? null : p.progresso;
+    document.getElementById('phBar').style.width = (pct === null ? 0 : Math.min(100, pct)) + '%';
+    phTexto('phPct', pct === null ? '--%' : phNum(pct) + '%');
+    phTexto('phLayer', p.camada ? p.camada[0] + ' / ' + p.camada[1] : '--');
+    phTexto('phLeft', p.restante_s ? phDuracao(p.restante_s) : '--');
+    phTexto('phEnd', p.termino || '--');
+    phTexto('phNozzle', phTemp(p.bico));
+    phTexto('phBed', phTemp(p.mesa));
+    phTexto('phFilament', p.filamento_m
+      ? phNum(p.filamento_m[0]) + (phVazio(p.filamento_m[1]) ? '' : ' / ' + phNum(p.filamento_m[1])) + ' m'
+      : '--');
+
+    const o = p.obico;
+    if (!o || o.configurado === false) phChip('phObico', 'OBICO: NÃO CONFIGURADO', '');
+    else if (o.erro) phChip('phObico', 'OBICO: SEM RESPOSTA', 'bad');
+    else if (!o.conectado) phChip('phObico', 'OBICO: AGENTE DESCONECTADO', 'bad');
+    else if (o.alerta) phChip('phObico', 'OBICO: ALERTA DE FALHA', 'bad');
+    else if (!o.vigiando) phChip('phObico', 'OBICO: SEM VIGIAR', 'warn');
+    else phChip('phObico', 'OBICO: ' + String(o.nivel).toUpperCase() + ' ' + o.risco + '%',
+                o.nivel === 'tudo certo' ? 'ok' : (o.nivel === 'suspeito' ? 'warn' : 'bad'));
+
+    const r = p.raspberry;
+    if (!r || r.erro) phChip('phPi', 'RASPBERRY: SEM RESPOSTA', 'bad');
+    else if (r.subtensao) phChip('phPi', 'RASPBERRY: SUBTENSÃO', 'bad');
+    else if (r.servicos_parados && r.servicos_parados.length) phChip('phPi', 'PARADO: ' + r.servicos_parados.join(', ').toUpperCase(), 'warn');
+    else phChip('phPi', 'RASPBERRY ' + phNum(r.cpu_temp) + '° · CPU ' + phNum(r.cpu_pct) + '%', 'ok');
+
+    if (p.filamento_presente === false) phChip('phFan', 'SEM FILAMENTO NO SENSOR', 'bad');
+    else phChip('phFan', 'VENTILADOR ' + (phVazio(p.ventilador_pct) ? '--' : p.ventilador_pct + '%'), '');
+
+    const sensores = p.sensores_c || {};
+    const placa = Object.keys(sensores).find(nome => nome.indexOf('raspberry') === -1);
+    if (placa) phChip('phSensor', placa.toUpperCase() + ' ' + Math.round(sensores[placa]) + '°', sensores[placa] >= 80 ? 'warn' : '');
+
+    const cam = p.camera || {};
+    if (!cam.ok) phTexto('phCamMsg', 'CÂMERA PI SEM RESPOSTA');
+    else phTexto('phCamMsg', cam.escura ? 'IMAGEM ESCURA: LUZ DA IMPRESSORA APAGADA' : '');
+  }
+
+  async function carregarImpressora() {
+    try {
+      const res = await fetch('/api/printer');
+      if (!res.ok) return;
+      aplicarImpressora(await res.json());
+    } catch (e) {}
+  }
+
+  function atualizarCameraImpressora() {
+    if (!phAberto || phCamCarregando) return;
+    phCamCarregando = true;
+    const img = document.getElementById('phCamImg');
+    const nova = new Image();
+    nova.onload = () => { img.src = nova.src; img.style.visibility = 'visible'; phCamCarregando = false; };
+    nova.onerror = () => { phCamCarregando = false; phTexto('phCamMsg', 'CÂMERA PI SEM RESPOSTA'); };
+    nova.src = '/camera/pi.jpg?t=' + Date.now();
+  }
+
+  function abrirPainelImpressora() {
+    vibrar(25);
+    if (phAberto) return;
+    phAberto = true;
+    document.getElementById('printerHud').classList.add('open');
+    carregarImpressora();
+    atualizarCameraImpressora();
+    phTimerDados = setInterval(carregarImpressora, 3000);
+    phTimerCam = setInterval(atualizarCameraImpressora, 1500);
+  }
+
+  function fecharPainelImpressora() {
+    vibrar(15);
+    phAberto = false;
+    document.getElementById('printerHud').classList.remove('open');
+    clearInterval(phTimerDados);
+    clearInterval(phTimerCam);
+  }
+
+  // O botão "Impressora 3D" mostra o estado real mesmo com o painel fechado
+  setInterval(() => { if (!phAberto) carregarImpressora(); }, 20000);
+  carregarImpressora();
+  if (new URLSearchParams(location.search).get('painel') === 'impressora') {
+    phAberto = true;
+    document.getElementById('printerHud').classList.add('open');
+    carregarImpressora();
+    atualizarCameraImpressora();
+    phTimerDados = setInterval(carregarImpressora, 3000);
+    phTimerCam = setInterval(atualizarCameraImpressora, 1500);
+  }
+
   aplicarTemaPersona({id: 'JARVIS', nome: 'J.A.R.V.I.S.', icone: '🎩'});
   let pollTimer = null;
   function iniciarEventos() {
@@ -1766,11 +2061,11 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
   iniciarEventos();
 
   // ---- AUTO-ATIVAÇÃO DE SOM, CÂMERA, WAKE LOCK E BATERIA POR PADRÃO ----
-  function autoAtivarTudo() {
-    if (!audioLiberado) ativarAudio();
-    if (!camStream) ligarCamera3D();
-    if (!wakeLock) solicitarWakeLock();
-    if (!monitorBateriaIniciado) iniciarMonitoramentoBateria();
+  async function autoAtivarTudo() {
+    if (!audioLiberado) await ativarAudio();
+    if (!camStream || !camStream.active) await ligarCamera3D();
+    if (!wakeLock) await solicitarWakeLock();
+    if (!monitorBateriaIniciado) await iniciarMonitoramentoBateria();
   }
 
   // Tenta ativar assim que carregar o script e a página
@@ -1779,10 +2074,12 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
   window.addEventListener('load', autoAtivarTudo);
 
   // Destrave universal garantido no primeiro toque em qualquer lugar da tela (exigência do Safari)
-  ['touchstart', 'touchend', 'pointerdown', 'click'].forEach(evt => {
-    window.addEventListener(evt, () => {
-      autoAtivarTudo();
-      if (!wakeLock) solicitarWakeLock();
+  ['touchstart', 'touchend', 'click'].forEach(evt => {
+    window.addEventListener(evt, async () => {
+      if (!audioLiberado || !camStream || !camStream.active) {
+        await autoAtivarTudo();
+      }
+      if (!wakeLock) await solicitarWakeLock();
     }, { passive: true });
   });
 </script>
@@ -1792,6 +2089,60 @@ HTML_STARK_HUD = r"""<!DOCTYPE html>
 
 
 # ----------------------------------------------------------------------------- HTTP
+# ---- HUD 5.0: gestos do braço (braco_gestos.json substitui a lista padrão, para o MKII)
+GESTOS_BRACO_PADRAO = [
+    {"acao": "acenar", "nome": "Acenar", "icone": "👋"},
+    {"acao": "apontar", "nome": "Apontar", "icone": "👉"},
+    {"acao": "positivo", "nome": "Positivo", "icone": "👍"},
+    {"acao": "abrir garra", "nome": "Abrir garra", "icone": "🖐️"},
+    {"acao": "fechar garra", "nome": "Fechar garra", "icone": "✊"},
+    {"acao": "repouso", "nome": "Repouso", "icone": "💤"},
+]
+
+
+def _gestos_braco() -> list:
+    try:
+        with open(os.path.join(BASE_DIR, "braco_gestos.json"), encoding="utf-8") as f:
+            gestos = [g for g in json.load(f) if isinstance(g, dict) and g.get("acao") and g.get("nome")]
+        if gestos:
+            return gestos
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"⚠️ [HUD] braco_gestos.json inválido: {e}")
+    return GESTOS_BRACO_PADRAO
+
+
+_DURACAO_SESSAO = 180 * 86400          # cookie do HUD: 180 dias, renovado a cada abertura
+
+
+def _pagina_pareamento(erro: str = "") -> str:
+    aviso = f"<p class=erro>{erro}</p>" if erro else ""
+    return (
+        "<!DOCTYPE html><html lang=pt-BR><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width, initial-scale=1, viewport-fit=cover'>"
+        "<meta name=apple-mobile-web-app-capable content=yes><title>T.U.P.Ã. · Pareamento</title><style>"
+        "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#05080f;"
+        "color:#e8f1f8;font-family:-apple-system,BlinkMacSystemFont,sans-serif}"
+        "form{width:min(420px,86vw);text-align:center}h1{color:#ffb627;letter-spacing:3px;font-size:22px;margin:0 0 6px}"
+        "p{color:#8ea3b6;font-size:14px;margin:6px 0 16px}.erro{color:#ff4d6a;font-weight:700}"
+        "input{width:100%;box-sizing:border-box;font-size:26px;letter-spacing:6px;text-align:center;text-transform:uppercase;"
+        "padding:12px;border-radius:12px;border:1px solid rgba(255,182,39,.5);background:#0d1524;color:#fff}"
+        "button{margin-top:12px;width:100%;padding:12px;font-size:16px;font-weight:800;border-radius:12px;"
+        "border:1px solid #ffb627;background:rgba(255,182,39,.2);color:#fff}</style></head><body>"
+        "<form method=post action=/parear><h1>T.U.P.Ã.</h1>"
+        "<p>Este aparelho ainda não está pareado. Mande <b>/parear</b> ao bot no Telegram e digite o código.</p>"
+        f"{aviso}<input name=codigo maxlength=9 autocomplete=off autocapitalize=characters autocorrect=off "
+        "spellcheck=false placeholder=ABCD-EFGH required><button type=submit>Parear</button></form></body></html>"
+    )
+
+
+_mjpeg_pi_sem = threading.BoundedSemaphore(3)
+_TIPOS_HUD = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+              ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json",
+              ".webmanifest": "application/manifest+json"}
+_RE_ASSET_HUD = re.compile(r"^[a-z0-9_\-]+\.(css|js|svg|png|json|webmanifest)$")
+
 _sse_sem = threading.BoundedSemaphore(4)
 _mjpeg_sem = threading.BoundedSemaphore(8)
 _recognizer = None
@@ -1876,7 +2227,7 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
 
     def _credencial_valida(self, permitir_query: bool = False) -> bool:
         ip = self.client_address[0]
-        if _eh_ip_privado_ou_local(ip):
+        if _eh_loopback(ip):
             return True
         tok = self.headers.get("X-Jarvis-Token", "")
         auth = self.headers.get("Authorization", "")
@@ -1906,7 +2257,7 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
 
     def _origem_ok(self) -> bool:
         ip = self.client_address[0]
-        if _eh_ip_privado_ou_local(ip):
+        if _eh_loopback(ip):
             return True
         origem = self.headers.get("Origin")
         if not origem:
@@ -1975,6 +2326,108 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
             dock_state.desinscrever(sub)
             _sse_sem.release()
 
+    # ---- HUD 5.0
+    def _servir_hud_novo(self):
+        if not self._credencial_valida():
+            self._responder(401, _pagina_pareamento().encode("utf-8"), "text/html; charset=utf-8")
+            return
+        # Cada abertura renova o cookie por mais 180 dias (o dock fica sempre pareado).
+        extra = None if _eh_loopback(self.client_address[0]) else [("Set-Cookie", self._cookie_sessao_novo())]
+        with open(os.path.join(BASE_DIR, "hud", "index.html"), "rb") as f:
+            self._responder(200, f.read(), "text/html; charset=utf-8", extra)
+
+    def _cookie_sessao_novo(self) -> str:
+        flags = f"Path=/; HttpOnly; SameSite=Lax; Max-Age={_DURACAO_SESSAO}" + ("; Secure" if self._https else "")
+        return f"{_COOKIE_NOME}={_gerar_cookie_sessao(_DURACAO_SESSAO)}; {flags}"
+
+    def _parear(self, codigo: str):
+        """Pareamento por código de uso único (gerado com /parear no Telegram)."""
+        import pareamento
+        ip = self.client_address[0]
+        if _bloqueado(ip):
+            self._responder(429, _pagina_pareamento("Muitas tentativas. Aguarde um minuto.").encode("utf-8"),
+                            "text/html; charset=utf-8")
+            return
+        if codigo and pareamento.consumir(codigo):
+            print(f"🔐 [STARK DOCK] Aparelho pareado: {ip}")
+            self._responder(303, b"", None, [("Location", "/"), ("Set-Cookie", self._cookie_sessao_novo())])
+            return
+        if codigo:
+            _registrar_falha(ip)
+            self._responder(403, _pagina_pareamento("Código inválido, expirado ou já usado.").encode("utf-8"),
+                            "text/html; charset=utf-8")
+            return
+        self._responder(200, _pagina_pareamento().encode("utf-8"), "text/html; charset=utf-8")
+
+    def _servir_asset_hud(self, nome: str):
+        caminho = os.path.join(BASE_DIR, "hud", nome)
+        if not _RE_ASSET_HUD.match(nome or "") or not os.path.isfile(caminho):
+            self._responder(404)
+            return
+        with open(caminho, "rb") as f:
+            self._responder(200, f.read(), _TIPOS_HUD[os.path.splitext(nome)[1]])
+
+    def _servir_mjpeg_pi(self):
+        """Vídeo ao vivo da câmera Pi (MJPEG), um quadro compartilhado entre todas as telas."""
+        from camera_pi_stream import transmissao_camera_pi
+        if not _mjpeg_pi_sem.acquire(blocking=False):
+            self._responder(503)
+            return
+        transmissao_camera_pi.entrar()
+        try:
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=quadro")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            seq, inicio, ultimo_quadro = 0, time.monotonic(), time.monotonic()
+            while time.monotonic() - inicio < 1800 and time.monotonic() - ultimo_quadro < 60:
+                seq, quadro = transmissao_camera_pi.aguardar(seq, timeout=5.0)
+                if quadro is None:
+                    continue
+                ultimo_quadro = time.monotonic()
+                cabecalho = b"--quadro\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(quadro)).encode() + b"\r\n\r\n"
+                self.wfile.write(cabecalho + quadro + b"\r\n")
+                self.wfile.flush()
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            transmissao_camera_pi.sair()
+            _mjpeg_pi_sem.release()
+
+    def _atalho_ios(self):
+        """Atalho do iOS ("E aí Siri, Tupã"): token próprio no cabeçalho X-Tupa-Atalho, resposta em JSON."""
+        ip = self.client_address[0]
+        if _bloqueado(ip):
+            self._json({"ok": False, "resposta": "Muitas tentativas. Aguarde um minuto."}, 429)
+            return
+        esperado = os.getenv("TUPA_ATALHO_TOKEN", "").strip()
+        recebido = self.headers.get("X-Tupa-Atalho", "").strip()
+        if not esperado or not recebido or not _igual(recebido, esperado):
+            _registrar_falha(ip)
+            self.close_connection = True
+            self._json({"ok": False, "resposta": "Não autorizado."}, 401)
+            return
+        raw = self._ler_corpo(MAX_JSON)
+        if raw is None:
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except Exception:
+            payload = {}
+        texto = str(payload.get("texto") or payload.get("text") or "").strip()[:2000]
+        if not texto:
+            self._json({"ok": False, "resposta": "Não ouvi nenhum pedido."}, 400)
+            return
+        print(f"\n📲 [ATALHO iOS]: \"{texto}\"")
+        from brain_core import processar_comando
+        resposta = processar_comando(texto, origem="atalho", timeout=60)
+        if payload.get("falar_no_dock"):
+            from voice_engine import voice_engine
+            voice_engine.speak(resposta)
+        self._json({"ok": True, "resposta": resposta})
+
     def _servir_mjpeg(self):
         from camera_manager import camera_manager
         if not _mjpeg_sem.acquire(blocking=False):
@@ -2029,6 +2482,16 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
             self._responder(302, b"", None, [("Location", dest)])
             return
 
+        if path in ("/novo", "/novo/"):
+            self._responder(302, b"", None, [("Location", "/")])
+            return
+        if path == "/parear":
+            self._parear(parse_qs(urlparse(self.path).query).get("codigo", [""])[0])
+            return
+        if path.startswith("/hud/"):
+            self._servir_asset_hud(path[5:])
+            return
+
         if path in ("/", "/index.html", "/hud"):
             q = parse_qs(urlparse(self.path).query).get("token", [""])[0]
             if q:
@@ -2036,24 +2499,16 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "error": "Muitas tentativas."}, 429)
                     return
                 if _igual(q, DOCK_TOKEN):
-                    flags = "Path=/; HttpOnly; SameSite=Strict; Max-Age=604800" + ("; Secure" if self._https else "")
-                    sessao_cookie = _gerar_cookie_sessao()
-                    self._responder(302, b"", None, [("Location", "/"), ("Set-Cookie", f"{_COOKIE_NOME}={sessao_cookie}; {flags}")])
+                    self._responder(302, b"", None, [("Location", "/"), ("Set-Cookie", self._cookie_sessao_novo())])
                     return
                 _registrar_falha(self.client_address[0])
-            if self._credencial_valida():
-                html = HTML_STARK_HUD.replace("__STARK_DOCK_TOKEN__", DOCK_TOKEN)
-                self._responder(200, html.encode("utf-8"), "text/html; charset=utf-8")
-            else:
-                pagina = ("<meta name=viewport content='width=device-width'><body style='background:#000;color:#0cf;"
-                          "font-family:sans-serif;padding:2em'><h2>J.A.R.V.I.S.</h2><p>Acesso restrito. "
-                          "Abra o endereço com <code>?token=SEU_TOKEN</code> uma vez.</p>")
-                self._responder(401, pagina.encode("utf-8"), "text/html; charset=utf-8")
+            # HUD 5.0 em "/" (o HUD antigo saiu; o código dele ficou só no backup)
+            self._servir_hud_novo()
             return
 
         if path.startswith("/camera/"):
-            # Acesso liberado sem token para loopback, LAN interna e Tailscale; externos exigem token
-            if not _eh_ip_privado_ou_local(self.client_address[0]) and not self._exigir_auth(permitir_query=True):
+            # Só o próprio servidor dispensa login; os demais usam o cookie do HUD (ou ?token=)
+            if not _eh_loopback(self.client_address[0]) and not self._exigir_auth(permitir_query=True):
                 return
 
             if path == "/camera/snapshot.jpg":
@@ -2075,7 +2530,28 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
             if path == "/camera/stream.mjpg":
                 self._servir_mjpeg()
                 return
+            if path == "/camera/pi.mjpg":
+                self._servir_mjpeg_pi()
+                return
+            if path == "/camera/pi.jpg":
+                # Câmera Pi do Raspberry da impressora, entregue pelo dock: o HUD não precisa alcançar o Raspberry
+                from octoprint_service import octoprint_service
+                jpg = octoprint_service.obter_foto_camera_pi_cache()
+                if jpg:
+                    self._responder(200, jpg, "image/jpeg")
+                else:
+                    self._responder(503)
+                return
             self._responder(404)
+            return
+
+        if path in ("/healthz", "/healthz/hud"):
+            # Para monitoramento (Uptime Kuma): sem token e sem dados; só diz se o serviço e o HUD estão vivos.
+            huds = dock_state.n_assinantes()
+            if path == "/healthz/hud" and huds < 1:
+                self._json({"ok": False, "hud": 0}, 503)
+            else:
+                self._json({"ok": True, "hud": huds})
             return
 
         if not path.startswith("/api/"):
@@ -2086,6 +2562,21 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
 
         if path == "/api/status":
             self._json(dock_state.obter_snapshot())
+            return
+        if path == "/api/printer":
+            from octoprint_service import octoprint_service
+            self._json(octoprint_service.obter_painel())
+            return
+        if path == "/api/casa":
+            from casa_service import casa_service
+            self._json(casa_service.estado())
+            return
+        if path == "/api/hud/config":
+            from persona_manager import PERSONAS, persona_manager
+            personas = [{"id": p["id"], "nome": p.get("nome", p["id"]), "sigla": p.get("sigla", p.get("nome", p["id"])),
+                         "titulo": p.get("titulo", ""), "icone": p.get("icone", "")} for p in PERSONAS.values()]
+            self._json({"ok": True, "versao": "5.0", "personas": personas, "gestos": _gestos_braco(),
+                        "atual": persona_manager.obter_persona().get("id")})
             return
         if path == "/api/events":
             self._servir_eventos()
@@ -2110,6 +2601,15 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
     # ---- POST
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/atalho":
+            self._atalho_ios()
+            return
+        if path == "/parear":
+            raw = self._ler_corpo(MAX_JSON)
+            if raw is None:
+                return
+            self._parear(parse_qs(raw.decode("utf-8", "ignore")).get("codigo", [""])[0])
+            return
         if not self._exigir_auth():
             self.close_connection = True     # corpo não lido: não reaproveita a conexão
             return
@@ -2194,11 +2694,48 @@ class StarkDockHTTPHandler(BaseHTTPRequestHandler):
             from iot_service import iot_service
             from voice_engine import voice_engine
             disp, acao, valor = payload.get("dispositivo", "tudo"), payload.get("acao", "alternar"), str(payload.get("valor", ""))
+            if "impressora" in str(disp).lower() and str(acao).lower() != "ligar":
+                # A tomada da impressora não é comandada por toque no HUD: um toque sem querer desligaria a impressora.
+                self._json({"ok": False, "error": "A tomada da impressora não é comandada pelo HUD."}, 403)
+                return
             print(f"\n💡 [HUD IoT]: Dispositivo='{disp}' | Ação='{acao}' | Valor='{valor}'")
             res = com_prazo(lambda: iot_service.controlar(disp, acao, valor), 7, "Os dispositivos não responderam a tempo, senhor.")
             dock_state.atualizar_hud("AUTOMAÇÃO IoT", res, "💡")
             voice_engine.speak(res)
             self._json({"ok": True, "response": res})
+            return
+
+        if path == "/api/casa":
+            from casa_service import casa_service
+            chave = str(payload.get("chave", ""))[:40]
+            disp = casa_service.por_chave(chave)
+            if not disp or disp.get("oculto"):
+                self._json({"ok": False, "error": "Aparelho não disponível no HUD."}, 403)
+                return
+            acao, valor = str(payload.get("acao", "alternar"))[:20], str(payload.get("valor", ""))[:10]
+            print(f"\n💡 [HUD CASA]: {chave} -> {acao} {valor}")
+            res = com_prazo(lambda: casa_service.comandar(chave, acao, valor), 9, "O Home Assistant não respondeu a tempo.")
+            ok, msg = res if isinstance(res, tuple) else (False, str(res))
+            dock_state.atualizar_hud("CASA", msg, "💡")
+            self._json({"ok": ok, "mensagem": msg, "estado": casa_service.estado()})
+            return
+
+        if path == "/api/printer/pausa":
+            from octoprint_service import octoprint_service
+            from voice_engine import voice_engine
+            acao = str(payload.get("acao", ""))
+            if acao == "pausar":
+                ok, msg = octoprint_service.pausar_impressao()
+            elif acao == "retomar":
+                ok, msg = octoprint_service.retomar_impressao()
+            else:
+                self._json({"ok": False, "error": "Ação inválida."}, 400)
+                return
+            print(f"\n🖨️ [HUD IMPRESSORA]: {acao} -> {msg}")
+            octoprint_service._painel_cache = (0.0, None)
+            dock_state.atualizar_hud("IMPRESSORA 3D", msg, "🖨️")
+            voice_engine.speak(msg)
+            self._json({"ok": ok, "mensagem": msg})
             return
 
         if path == "/api/arm":
@@ -2330,12 +2867,23 @@ def iniciar_dock_server(http_port: int = None, https_port: int = None):
         sans_dns.append(ts_fqdn)
 
     if os.getenv("DOCK_ENABLE_HTTP", "0") == "1":
-        try:
-            srv = _ServidorBase((bind, http_port), StarkDockHTTPHandler)
-            threading.Thread(target=srv.serve_forever, daemon=True, name="StarkDockHTTP").start()
-            print(f"⚠️ [STARK DOCK] HTTP ativo em {http_port} (token em texto puro na rede; use só em LAN confiável).")
-        except OSError as e:
-            print(f"⚠️ [STARK DOCK] Porta HTTP {http_port} indisponível: {e}")
+        # DOCK_HTTP_BIND no IP do Tailscale: o HTTP simples (Atalho do iOS) só existe dentro da rede criptografada.
+        bind_http = os.getenv("DOCK_HTTP_BIND", "").strip() or bind
+
+        def _subir_http():
+            for tentativa in range(360):        # o Tailscale pode subir depois do Tupã: tenta por até 1 h
+                try:
+                    srv_http = _ServidorBase((bind_http, http_port), StarkDockHTTPHandler)
+                except OSError as e:
+                    if tentativa == 0:
+                        print(f"⚠️ [STARK DOCK] HTTP {bind_http}:{http_port} indisponível ({e}); tentando de novo.")
+                    time.sleep(10)
+                    continue
+                print(f"🔐 [STARK DOCK] HTTP ativo só em {bind_http}:{http_port}.")
+                srv_http.serve_forever()
+                return
+
+        threading.Thread(target=_subir_http, daemon=True, name="StarkDockHTTP").start()
 
     https_ativo = False
     if cert_tailscale_ativo or gerar_certificado_https_local(cert, key, sans_ip, sans_dns):

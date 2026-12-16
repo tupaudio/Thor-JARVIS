@@ -155,7 +155,7 @@ class DeviceBus:
         import serial
 
         real = os.path.realpath(porta)
-        baudrates = [115200, 250000]
+        baudrates = [115200]
 
         for baud in baudrates:
             s = None

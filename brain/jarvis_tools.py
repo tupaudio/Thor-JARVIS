@@ -330,7 +330,7 @@ def analisar_visao_da_camera(pergunta: str = "") -> str:
 
 def consultar_status_impressora_3d() -> str:
     """
-    Retorna o status atual da impressora 3D Ender 3 S1 Pro (temperaturas de bico e mesa, progresso percentual e tempo restante).
+    Retorna o status atual da impressora 3D Ender 3 S1 Pro: estado, arquivo, progresso, camada, tempo restante e término previsto, temperaturas de bico e mesa, filamento usado, ventilador e sensores.
     """
     from octoprint_service import octoprint_service
     hardware.atualizar_tela(titulo="IMPRESSORA 3D", subtitulo="Consultando status...", icone="🖨️")
@@ -368,6 +368,44 @@ def verificar_qualidade_impressao_3d() -> str:
         return f"ALERTA: Detectei falha na impressão ({tipo}) com {conf}% de confiança. {det}"
     else:
         return f"Inspeção visual concluída: {analise.get('motivo', 'A peça aparenta estar imprimindo normalmente.')}"
+
+def consultar_status_obico() -> str:
+    """
+    Consulta o Obico, o vigia por IA da impressora 3D: se o Raspberry está enviando dados, o nível de risco de falha da impressão atual, alertas emitidos e o resultado das últimas impressões.
+    """
+    from obico_service import obico_service
+    hardware.atualizar_tela(titulo="OBICO", subtitulo="Consultando vigia...", icone="🛰️")
+    return obico_service.obter_status()
+
+def consultar_status_raspberry_impressora() -> str:
+    """
+    Consulta a saúde do Raspberry Pi que controla a impressora 3D (Klipper e Moonraker): temperatura e uso da CPU, memória, alimentação, tempo ligado, serviços e câmera Pi.
+    """
+    from octoprint_service import octoprint_service
+    hardware.atualizar_tela(titulo="RASPBERRY PI", subtitulo="Consultando Klipper...", icone="🍓")
+    return octoprint_service.obter_status_raspberry()
+
+def enviar_foto_impressora_3d_ao_telegram(legenda: str = "") -> str:
+    """
+    Captura a imagem atual da câmera Pi apontada para a impressora 3D e envia ao Telegram do usuário, com o status da impressão. Use quando pedirem para ver ou mostrar a impressão.
+
+    Args:
+        legenda: Texto opcional para acompanhar a foto. Sem ele, vai o status da impressão.
+    """
+    from octoprint_service import octoprint_service
+    hardware.atualizar_tela(titulo="CÂMERA PI", subtitulo="Capturando impressão...", icone="📷")
+    return octoprint_service.enviar_foto_impressora(legenda=legenda)[1]
+
+def analisar_camera_impressora_3d(pergunta: str = "") -> str:
+    """
+    Olha a impressora 3D pela câmera Pi e descreve como está a peça, ou responde a uma pergunta sobre o que a câmera vê.
+
+    Args:
+        pergunta: Pergunta específica sobre o que a câmera Pi está vendo.
+    """
+    from octoprint_service import octoprint_service
+    hardware.atualizar_tela(titulo="VISÃO PI", subtitulo="Analisando peça...", icone="👁️")
+    return octoprint_service.descrever_camera(pergunta=pergunta)
 
 def salvar_memoria_ou_preferencia(chave: str, informacao: str, categoria: str = "geral") -> str:
     """
@@ -645,6 +683,10 @@ JARVIS_TOOLS = [
     pausar_ou_retomar_impressao_3d,
     cancelar_impressao_3d,
     verificar_qualidade_impressao_3d,
+    consultar_status_obico,
+    consultar_status_raspberry_impressora,
+    enviar_foto_impressora_3d_ao_telegram,
+    analisar_camera_impressora_3d,
     salvar_memoria_ou_preferencia,
     consultar_memoria_longo_prazo,
 ]
@@ -660,6 +702,10 @@ METADADOS_FERRAMENTAS.update({
     "tocar_musica_ou_video_youtube": RiscoFerramenta.ESCRITA,
     "tirar_foto_e_enviar_ao_telegram": RiscoFerramenta.EXTERNO,
     "analisar_visao_da_camera": RiscoFerramenta.LEITURA,
+    "consultar_status_obico": RiscoFerramenta.LEITURA,
+    "consultar_status_raspberry_impressora": RiscoFerramenta.LEITURA,
+    "analisar_camera_impressora_3d": RiscoFerramenta.LEITURA,
+    "enviar_foto_impressora_3d_ao_telegram": RiscoFerramenta.EXTERNO,
     "executar_protocolo_stark": RiscoFerramenta.FISICO,
 })
 
@@ -709,6 +755,7 @@ ESTILO DE FALA (a resposta será lida em voz alta):
 
 FERRAMENTAS (use sempre que o pedido for uma ação ou consulta prática):
 - Impressora 3D (Ender 3 S1 Pro): 'consultar_status_impressora_3d' (progresso, temperaturas, tempo restante), 'verificar_qualidade_impressao_3d' (inspeção visual por IA contra espaguete/falhas), 'pausar_ou_retomar_impressao_3d', 'cancelar_impressao_3d'.
+- Câmera Pi, Obico e Raspberry da impressora: 'enviar_foto_impressora_3d_ao_telegram' (mostrar a impressão pela câmera Pi), 'analisar_camera_impressora_3d' (olhar e descrever a peça), 'consultar_status_obico' (risco de falha segundo o Obico, alertas e últimas impressões), 'consultar_status_raspberry_impressora' (saúde do Raspberry, do Klipper e dos serviços).
 - Servidor: 'consultar_status_servidor' (como está o servidor/sistema, CPU, memória, partição), 'consultar_armazenamento_servidor' (modelo do HD/SSD), 'consultar_hardware_servidor' (máquina, processador, especificações completas), 'consultar_status_ollama'.
 - Motores de IA: 'mudar_motor_ia' para trocar entre híbrido/local/nuvem ou Gemini/ChatGPT/Claude; 'consultar_status_motores_ia' para ver o que está ativo.
 - Braço e painel: 'mover_braco_mecanico' para acenar, apontar ou reagir; 'atualizar_painel_visual' após ações importantes.

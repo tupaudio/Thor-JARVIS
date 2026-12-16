@@ -96,9 +96,14 @@ def tool_telemetria_sistema() -> dict:
 
 
 def tool_status_impressora_3d() -> dict:
-    """Retorna estado e telemetria da impressora 3D Ender 3 S1 Pro via OctoPrint."""
+    """Retorna estado e telemetria da impressora 3D Ender 3 S1 Pro via Moonraker/Klipper."""
     try:
-        from octoprint_service import octoprint_service
+        import importlib
+        import octoprint_service as _os_mod
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(_DIR, ".env"), override=True)
+        importlib.reload(_os_mod)
+        octoprint_service = _os_mod.octoprint_service
         job = octoprint_service._get("/api/job")
         
         estado = job.get("state", "Desconhecido")

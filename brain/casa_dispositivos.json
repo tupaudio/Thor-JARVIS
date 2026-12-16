@@ -1,0 +1,110 @@
+[
+  {
+    "chave": "luz_quarto",
+    "nome": "Luz do quarto",
+    "icone": "🌙",
+    "tipo": "dimmer",
+    "entidade": "light.dimmer_quarto_sonoff_1000d7a29c",
+    "apelidos": [
+      "luz do quarto",
+      "dimmer",
+      "dimmer do quarto"
+    ]
+  },
+  {
+    "chave": "luz_estudo",
+    "nome": "Luz de estudo",
+    "icone": "💡",
+    "tipo": "luz",
+    "entidade": "switch.interruptor_do_quarto_sonoff_1000f401cd_1",
+    "apelidos": [
+      "luz de estudo",
+      "estudo",
+      "luminaria"
+    ]
+  },
+  {
+    "chave": "luz_principal",
+    "nome": "Luz principal",
+    "icone": "🔆",
+    "tipo": "luz",
+    "entidade": "switch.interruptor_do_quarto_sonoff_1000f401cd_2",
+    "apelidos": [
+      "luz principal",
+      "luz do teto"
+    ]
+  },
+  {
+    "chave": "luz_externa",
+    "nome": "Luz externa",
+    "icone": "🏮",
+    "tipo": "luz",
+    "entidade": "switch.interruptor_do_quarto_sonoff_1000f401cd_3",
+    "apelidos": [
+      "luz externa",
+      "luz de fora"
+    ]
+  },
+  {
+    "chave": "tv_lg",
+    "nome": "TV LG",
+    "icone": "📺",
+    "tipo": "tv",
+    "entidade": "media_player.quarto_thor_lg_webos_tv_lr600bpsa",
+    "apelidos": [
+      "tv lg",
+      "televisao lg",
+      "lg"
+    ]
+  },
+  {
+    "chave": "tv_thor",
+    "nome": "TV Thor",
+    "icone": "🖥️",
+    "tipo": "tv",
+    "entidade": "media_player.tv_thor",
+    "apelidos": [
+      "tv thor",
+      "tcl thor",
+      "televisao thor"
+    ]
+  },
+  {
+    "chave": "tv_quarto_tcl",
+    "nome": "TV do quarto",
+    "icone": "📡",
+    "tipo": "tv",
+    "entidade": "media_player.tv_do_quarto",
+    "apelidos": [
+      "tv do quarto",
+      "tcl do quarto",
+      "tv tcl"
+    ]
+  },
+  {
+    "chave": "aspirador",
+    "nome": "Doidinha",
+    "icone": "🧹",
+    "tipo": "aspirador",
+    "entidade": "vacuum.doidinha",
+    "apelidos": [
+      "doidinha",
+      "aspirador",
+      "robo aspirador"
+    ]
+  },
+  {
+    "chave": "tomada_impressora",
+    "nome": "Tomada da impressora 3D",
+    "icone": "🖨️",
+    "tipo": "tomada",
+    "entidade": "switch.impressora_3d_socket_1",
+    "apelidos": [
+      "tomada da impressora",
+      "impressora 3d",
+      "impressora"
+    ],
+    "oculto": true,
+    "critico": true
+  }
+]

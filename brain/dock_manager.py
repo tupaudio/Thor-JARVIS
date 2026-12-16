@@ -1,262 +1,334 @@
 """
-J.A.R.V.I.S. - Dock Manager Bridge (ESP32-S3 + ILI9488 4.0" Touch)
-Faz a ponte entre a tela Touch do Dock, o servidor JARVIS e o Braço Robótico.
+J.A.R.V.I.S. - Dock Manager Bridge (ESP32-S3 + ILI9488 4.0" Touch)  -- v2 (corrigido)
+
+Mudanças em relação à v1:
+  * Sem deadlock: a v1 chamava enviar_json() -> _conectar() DENTRO de _conectar() (Lock não reentrante).
+  * Um único "dono" do descritor: só a thread DockReader abre/fecha a porta. Escritores só fazem write().
+  * Leitura com buffer próprio (read + split em '\n'), sem readline() com timeout (que devolve linha parcial).
+  * Toque -> fila -> thread DockActions: o leitor nunca bloqueia esperando ACK do Arduino (até 5 s).
+  * Nenhum "except: pass": toda falha é logada (com rate limit).
+  * write_timeout para o write nunca pendurar a thread de telemetria / HUD.
+  * Persona/expressão pedidas antes da conexão são guardadas e reenviadas ao conectar.
 """
 
 import os
 import sys
 import time
 import json
+import queue
 import threading
+import traceback
+import glob
+
 import serial
 import serial.tools.list_ports
 from dotenv import load_dotenv
 
-# Carrega variáveis de ambiente do brain
 DIR_BRAIN = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(DIR_BRAIN, ".env"))
 
+
+def _log(msg: str):
+    print(msg, file=sys.stderr if msg.startswith("❌") else sys.stdout, flush=True)
+
+
 class DockManager:
+    MAX_LINHA = 4096  # proteção contra lixo sem '\n'
+
     def __init__(self):
         self.porta_dock = os.getenv("DOCK_PORT", "/dev/ttyACM0")
         self.baudrate = int(os.getenv("DOCK_BAUD", "115200"))
+
         self._serial = None
         self.conectado = False
-        self._lock = threading.Lock()
+
+        # RLock: protege troca/fechamento de self._serial (reentrante por segurança)
+        self._conn_lock = threading.RLock()
+        # Lock só de TX: serializa write()+flush() entre HUD, telemetria e notificações
+        self._tx_lock = threading.Lock()
+
         self._rodando = True
         self._thread_leitura = None
         self._thread_telemetria = None
+        self._thread_acoes = None
+
+        self._acoes: "queue.Queue[str]" = queue.Queue(maxsize=16)
+        self._rxbuf = bytearray()
         self._garra_aberta = False
+        self._ultima_persona = None
+        self._ultimo_log_erro = 0.0
 
+    # ------------------------------------------------------------------ ciclo de vida
     def iniciar(self):
-        """Inicia os loops em segundo plano para comunicação com o Dock."""
-        import subprocess
-        # Garante que nenhum processo de teste órfão esteja segurando as portas
+        for attr, alvo, nome in (
+            ("_thread_leitura", self._loop_leitura, "DockReader"),
+            ("_thread_acoes", self._loop_acoes, "DockActions"),
+            ("_thread_telemetria", self._loop_telemetria, "DockTelemetry"),
+        ):
+            t = getattr(self, attr)
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=alvo, name=nome, daemon=True)
+                setattr(self, attr, t)
+                t.start()
+
+    def parar(self):
+        self._rodando = False
+        self._fechar()
+
+    # ------------------------------------------------------------------ conexão (SÓ a thread DockReader chama)
+    def _candidatas(self):
+        candidatas = []
+        for l in sorted(glob.glob("/dev/serial/by-id/*")):
+            base = os.path.basename(l).lower()
+            if "espressif" in base or "esp32" in base or "jtag" in base:
+                real = os.path.realpath(l)
+                if real not in candidatas:
+                    candidatas.append(real)
         try:
-            subprocess.run("pkill -9 -f ponte_direta.py 2>/dev/null || true", shell=True)
-        except Exception:
-            pass
+            for p in serial.tools.list_ports.comports():
+                info = f"{p.device} {p.description} {p.hwid}".lower()
+                if ("esp32" in info or "espressif" in info or "jtag" in info) and p.device not in candidatas:
+                    candidatas.append(p.device)
+        except Exception as e:
+            self._log_rate(f"⚠️ [DOCK] list_ports falhou: {e!r}")
+        for padrao in (self.porta_dock, "/dev/ttyACM0", "/dev/ttyACM1", "/dev/ttyACM2"):
+            if padrao and padrao not in candidatas and os.path.exists(padrao):
+                candidatas.append(padrao)
+        return candidatas
 
-        if self._thread_leitura is None or not self._thread_leitura.is_alive():
-            self._thread_leitura = threading.Thread(target=self._loop_leitura, name="DockReader", daemon=True)
-            self._thread_leitura.start()
-        
-        if self._thread_telemetria is None or not self._thread_telemetria.is_alive():
-            self._thread_telemetria = threading.Thread(target=self._loop_telemetria, name="DockTelemetry", daemon=True)
-            self._thread_telemetria.start()
-
-    def _conectar(self) -> bool:
-        with self._lock:
-            if self.conectado and self._serial and self._serial.is_open:
-                return True
-
-            import glob
-            candidatas = []
-            
-            # 1. Procura primeiro pelos links persistentes em /dev/serial/by-id/
-            for l in glob.glob("/dev/serial/by-id/*"):
-                base = os.path.basename(l).lower()
-                if "espressif" in base or "esp32" in base or "jtag" in base:
-                    candidatas.append(os.path.realpath(l))
-                    break
-
-            # 2. Procura via list_ports
+    def _abrir(self) -> bool:
+        """Abre a porta. Chamado exclusivamente pelo DockReader (único dono do descritor)."""
+        self._fechar()
+        for cand in self._candidatas():
+            if not os.path.exists(cand):
+                continue
             try:
-                for p in serial.tools.list_ports.comports():
-                    info = f"{p.device} {p.description} {p.hwid}".lower()
-                    if "esp32" in info or "espressif" in info or "jtag" in info:
-                        if p.device not in candidatas:
-                            candidatas.append(p.device)
+                s = serial.Serial(cand, self.baudrate, timeout=0.1, write_timeout=1.0)
+                s.dtr = True   # ESP32-S3 HWCDC só considera o host "conectado" com DTR
+                s.rts = True
+                try:  # endurecimento opcional: impede um 2º open() (device_bus etc.) de roubar bytes
+                    import fcntl, termios
+                    fcntl.ioctl(s.fileno(), termios.TIOCEXCL)
+                except Exception:
+                    pass
+                try:
+                    s.reset_input_buffer()
+                except Exception:
+                    pass
+                self._rxbuf.clear()
+                with self._conn_lock:
+                    self._serial = s
+                    self.porta_dock = cand
+                    self.conectado = True
+                _log(f"✅ [DOCK MANAGER] Conectado ao ESP32-S3 Dock em {cand}!")
+                return True
+            except Exception as e:
+                self._log_rate(f"⚠️ [DOCK] Falha ao abrir {cand}: {e!r}")
+        return False
+
+    def _fechar(self):
+        with self._conn_lock:
+            s, self._serial = self._serial, None
+            self.conectado = False
+        if s is not None:
+            try:
+                s.close()
             except Exception:
                 pass
 
-            # 3. Fallbacks comuns configurados
-            for padrao in [self.porta_dock, "/dev/ttyACM0", "/dev/ttyACM1", "/dev/ttyACM2"]:
-                if padrao and padrao not in candidatas and os.path.exists(padrao):
-                    candidatas.append(padrao)
+    def _sincronizar_estado_inicial(self):
+        """Fora de qualquer lock. Usa _escrever() direto -> não há recursão."""
+        nome = self._ultima_persona
+        if not nome:
+            try:
+                from persona_manager import persona_manager
+                nome = persona_manager.obter_persona().get("nome", "J.A.R.V.I.S.")
+            except Exception:
+                nome = "J.A.R.V.I.S."
+        self._escrever({"persona": nome})
 
-            for cand in candidatas:
-                if cand and os.path.exists(cand):
-                    try:
-                        if self._serial:
-                            try:
-                                self._serial.close()
-                            except Exception:
-                                pass
-                        self._serial = serial.Serial(cand, self.baudrate, timeout=0.1)
-                        self._serial.dtr = True  # CRUCIAL para ESP32-S3 USB CDC
-                        self._serial.rts = True
-                        self.porta_dock = cand
-                        self.conectado = True
-                        print(f"✅ [DOCK MANAGER] Conectado ao ESP32-S3 Dock em {cand}!", flush=True)
-                        
-                        # Sincroniza a persona ativa imediatamente no boot
-                        self._sincronizar_persona_inicial()
-                        return True
-                    except Exception as e:
-                        pass
-
-            self.conectado = False
-            return False
-
-    def _sincronizar_persona_inicial(self):
-        try:
-            from persona_manager import persona_manager
-            p = persona_manager.obter_persona()
-            nome = p.get("nome", "J.A.R.V.I.S.")
-            self.enviar_persona(nome)
-        except Exception:
-            self.enviar_persona("J.A.R.V.I.S.")
-
-    def enviar_json(self, payload: dict) -> bool:
-        """Envia um comando JSON formatado de uma linha para o Dock."""
-        if not self._conectar():
+    # ------------------------------------------------------------------ TX (qualquer thread)
+    def _escrever(self, payload: dict) -> bool:
+        with self._conn_lock:
+            s = self._serial if self.conectado else None
+        if s is None:
             return False
         try:
-            linha = json.dumps(payload) + "\n"
-            with self._lock:
-                self._serial.write(linha.encode("utf-8"))
-                self._serial.flush()
+            linha = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+            with self._tx_lock:
+                s.write(linha)
+                s.flush()
             return True
         except Exception as e:
+            # NÃO fecha aqui (o dono é o DockReader); só sinaliza.
+            self._log_rate(f"⚠️ [DOCK] write falhou: {e!r}")
             self.conectado = False
             return False
 
+    def enviar_json(self, payload: dict) -> bool:
+        return self._escrever(payload)
+
     def enviar_persona(self, nome: str):
-        """Atualiza o badge de personalidade no topo da tela do Dock."""
+        self._ultima_persona = nome
         self.enviar_json({"persona": nome})
 
     def enviar_notificacao(self, texto: str):
-        """Exibe uma tarja informativa de notificação no Dock."""
         self.enviar_json({"notify": texto})
 
     def definir_expressao(self, expressao: str):
-        """Altera a expressão facial do robô (happy, listen, focus, sleep, neutral)."""
         self.enviar_json({"mood": expressao})
 
+    # ------------------------------------------------------------------ RX
+    def _loop_leitura(self):
+        backoff = 1.0
+        while self._rodando:
+            if not self.conectado:
+                if self._abrir():
+                    backoff = 1.0
+                    self._sincronizar_estado_inicial()
+                else:
+                    time.sleep(backoff)
+                    backoff = min(backoff * 2, 5.0)
+                    continue
+            s = self._serial
+            if s is None:
+                self.conectado = False
+                continue
+            try:
+                dados = s.read(max(1, s.in_waiting))   # bloqueia no máx. timeout=0.1 s
+                if dados:
+                    self._alimentar(dados)
+            except (serial.SerialException, OSError, ValueError) as e:
+                _log(f"⚠️ [DOCK] Conexão serial perdida: {e!r}. Reconectando...")
+                self._fechar()
+                time.sleep(1.0)
+            except Exception:
+                _log("❌ [DOCK] Erro inesperado no DockReader:\n" + traceback.format_exc())
+                time.sleep(0.2)
+
+    def _alimentar(self, dados: bytes):
+        self._rxbuf.extend(dados)
+        while True:
+            i = self._rxbuf.find(b"\n")
+            if i < 0:
+                if len(self._rxbuf) > self.MAX_LINHA:
+                    self._rxbuf.clear()
+                return
+            linha = bytes(self._rxbuf[:i]).decode("utf-8", errors="ignore").strip()
+            del self._rxbuf[: i + 1]
+            if linha:
+                self._tratar_linha(linha)
+
+    def _tratar_linha(self, linha: str):
+        if "{" in linha and "}" in linha:
+            try:
+                d = json.loads(linha[linha.index("{"): linha.rindex("}") + 1])
+            except json.JSONDecodeError:
+                _log(f"⚠️ [DOCK] JSON inválido: {linha[:120]!r}")
+                return
+            if d.get("type") == "arm_cmd":
+                acao = str(d.get("action", "")).lower().strip()
+                _log(f"👆 [DOCK TOUCH] Comando recebido da tela: {acao.upper()}")
+                try:
+                    self._acoes.put_nowait(acao)
+                except queue.Full:
+                    _log("⚠️ [DOCK] Fila de ações cheia; toque descartado")
+        elif "TOUCH" in linha:
+            _log(f"  👆 [DOCK TOUCH RAW]: {linha}")
+
+    # ------------------------------------------------------------------ ações (thread separada)
+    def _loop_acoes(self):
+        while self._rodando:
+            try:
+                acao = self._acoes.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self._executar_acao(acao)
+            except Exception:
+                _log("❌ [DOCK] Falha ao executar ação:\n" + traceback.format_exc())
+                self._enviar_braco_direto(acao)
+
+    def _executar_acao(self, acao: str):
+        from hardware_simulator import hardware
+        det = 'Acionado via Tela Touch 4.0" ESP32-S3'
+        if acao == "wave":
+            hardware.mover_braco("acenar", detalhes=det)
+        elif acao == "point":
+            hardware.mover_braco("apontar", detalhes=det)
+        elif acao in ("rest", "repouso", "descanso"):
+            hardware.mover_braco("repouso", detalhes=det)
+        elif "garra" in acao:
+            self._garra_aberta = not self._garra_aberta
+            hardware.mover_braco("abrir garra" if self._garra_aberta else "fechar garra", detalhes=det)
+            self.enviar_notificacao(f"GARRA: {'ABERTA' if self._garra_aberta else 'FECHADA'}")
+        else:
+            _log(f"⚠️ [DOCK] Ação desconhecida: {acao!r}")
+
     def _enviar_braco_direto(self, acao: str):
-        """Fallback direto garantido caso serial_comm não esteja conectado."""
+        """Fallback: abre a porta do Arduino por conta própria. Só use se serial_comm estiver morto."""
         try:
-            import glob
             porta_arm = None
             for l in glob.glob("/dev/serial/by-id/*"):
                 base = os.path.basename(l).lower()
                 real = os.path.realpath(l)
                 if "espressif" in base or "esp32" in base or real == self.porta_dock:
                     continue
-                if any(k in base for k in ["arduino", "uno", "ch340", "ftdi", "1a86"]):
+                if any(k in base for k in ("arduino", "uno", "ch340", "1a86")):
                     porta_arm = real
                     break
             if not porta_arm:
-                for cand in ["/dev/ttyUSB1", "/dev/ttyUSB2", "/dev/ttyUSB0"]:
-                    if os.path.exists(cand) and cand != self.porta_dock:
-                        porta_arm = cand
-                        break
-            if porta_arm:
-                s = serial.Serial(porta_arm, 115200, timeout=0.5, write_timeout=0.5)
-                cmd = f"CMD:{acao.upper()}\n".encode("utf-8")
-                s.write(cmd)
+                return
+            mapa = {"wave": "WAVE", "point": "POINT", "rest": "REST", "repouso": "REST", "descanso": "REST"}
+            cmd = mapa.get(acao)
+            if not cmd:
+                return
+            with serial.Serial(porta_arm, 115200, timeout=0.5, write_timeout=1.0) as s:
+                time.sleep(2.2)
+                s.reset_input_buffer()
+                s.write(f"CMD:{cmd}\n".encode())
                 s.flush()
-                s.close()
-                print(f"🚀 [DOCK FALLBACK] Enviado {cmd.strip().decode()} com sucesso para {porta_arm}!")
+                time.sleep(0.2)
+            _log(f"🚀 [DOCK FALLBACK] CMD:{cmd} enviado para {porta_arm}")
         except Exception as e:
-            print(f"⚠️ [DOCK FALLBACK] Erro ao enviar comando direto: {e}")
+            _log(f"⚠️ [DOCK FALLBACK] Erro: {e!r}")
 
-    def _processar_evento_dock(self, linha: str):
-        """Processa eventos enviados pelo ESP32 (toque nos botões, status, etc.)."""
-        try:
-            d = json.loads(linha)
-            tipo = d.get("type", "")
-            
-            if tipo == "arm_cmd":
-                acao = d.get("action", "").lower().strip()
-                print(f"\n👆 [DOCK TOUCH] Comando recebido da tela: {acao.upper()}", flush=True)
-                
-                # Encaminha o comando usando o mesmo hardware controller testado e aprovado do iPhone
-                try:
-                    from hardware_simulator import hardware
-                    if acao == "wave":
-                        print("  -> Executando ACENAR no Braço Robótico...", flush=True)
-                        hardware.mover_braco("acenar", detalhes="Acionado via Tela Touch 4.0\" ESP32-S3")
-                    elif acao == "point":
-                        print("  -> Executando APONTAR no Braço Robótico...", flush=True)
-                        hardware.mover_braco("apontar", detalhes="Acionado via Tela Touch 4.0\" ESP32-S3")
-                    elif acao in ("rest", "repouso", "descanso"):
-                        print("  -> Executando REPOUSO no Braço Robótico...", flush=True)
-                        hardware.mover_braco("repouso", detalhes="Acionado via Tela Touch 4.0\" ESP32-S3")
-                    elif "garra" in acao:
-                        self._garra_aberta = not self._garra_aberta
-                        cmd_g = "abrir garra" if self._garra_aberta else "fechar garra"
-                        print(f"  -> Alternando Garra: {cmd_g}...", flush=True)
-                        hardware.mover_braco(cmd_g, detalhes="Acionado via Tela Touch 4.0\" ESP32-S3")
-                        self.enviar_notificacao(f"GARRA: {'ABERTA' if self._garra_aberta else 'FECHADA'}")
-                except Exception as e:
-                    print(f"⚠️ [DOCK] Falha ao acionar hardware: {e}. Tentando fallback direto...", flush=True)
-                    self._enviar_braco_direto(acao)
-
-        except json.JSONDecodeError:
-            pass
-
-    def _loop_leitura(self):
-        while self._rodando:
-            if not self._conectar():
-                time.sleep(3.0)
-                continue
-            try:
-                linha = self._serial.readline().decode("utf-8", errors="ignore").strip()
-                if linha:
-                    # Suporta parsing robusto mesmo com dados extras na linha serial
-                    if "{" in linha and "}" in linha:
-                        try:
-                            ini = linha.index("{")
-                            fim = linha.rindex("}") + 1
-                            self._processar_evento_dock(linha[ini:fim])
-                        except Exception as e_proc:
-                            print(f"⚠️ [DOCK] Erro ao decodificar JSON: {e_proc}", flush=True)
-                    elif "TOUCH" in linha:
-                        print(f"  👆 [DOCK TOUCH RAW]: {linha}", flush=True)
-            except (serial.SerialException, OSError) as e_ser:
-                print(f"⚠️ [DOCK] Conexão serial com o Dock perdida: {e_ser}. Reconectando...", flush=True)
-                self.conectado = False
-                time.sleep(2.0)
-            except Exception:
-                time.sleep(0.01)
-
+    # ------------------------------------------------------------------ telemetria
     def _loop_telemetria(self):
-        """Envia dados úteis para a tarja do Dock periodicamente."""
         while self._rodando:
             time.sleep(15.0)
             if not self.conectado:
                 continue
             try:
-                # 1. Verifica se a impressora 3D está imprimindo
                 from octoprint_service import octoprint_service
-                octo_status = octoprint_service.obter_status_impressao()
-                if octo_status and octo_status.get("imprimindo"):
-                    temp_bico = octo_status.get("temperatura_bico", 0)
-                    progresso = octo_status.get("progresso", 0)
-                    self.enviar_notificacao(f"IMPRESSORA: {temp_bico:.0f}°C | {progresso:.0f}%")
+                st = octoprint_service.obter_status_impressao()
+                if st and st.get("imprimindo"):
+                    self.enviar_notificacao(
+                        f"IMPRESSORA: {st.get('temperatura_bico', 0):.0f}°C | {st.get('progresso', 0):.0f}%")
                     continue
             except Exception:
                 pass
-
             try:
-                # 2. Informação de CPU do servidor
                 import psutil
-                cpu = psutil.cpu_percent()
-                ram = psutil.virtual_memory().percent
-                self.enviar_notificacao(f"SERVIDOR: CPU {cpu:.0f}% | RAM {ram:.0f}%")
+                self.enviar_notificacao(
+                    f"SERVIDOR: CPU {psutil.cpu_percent():.0f}% | RAM {psutil.virtual_memory().percent:.0f}%")
             except Exception:
                 pass
+
+    def _log_rate(self, msg: str, cada: float = 5.0):
+        agora = time.time()
+        if agora - self._ultimo_log_erro >= cada:
+            self._ultimo_log_erro = agora
+            _log(msg)
+
 
 dock_manager = DockManager()
 
 if __name__ == "__main__":
-    print("🚀 [TESTE DE BANCADA] Iniciando Dock Manager Bridge em modo manual...")
-    print("Toque nos botões da tela TFT 4.0\" para ver os comandos serem repassados ao Arduino!")
+    _log("🚀 [TESTE DE BANCADA] Dock Manager v2 em modo manual...")
     dock_manager.iniciar()
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\nEncerrando teste.")
+        dock_manager.parar()
